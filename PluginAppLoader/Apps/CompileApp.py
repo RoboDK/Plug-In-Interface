@@ -26,9 +26,6 @@ path_compilation = "C:/RoboDK/Apps"
 
 ROOT_PATH = os.path.dirname(__file__)
 
-# shutil.rmtree: 'onerror' was removed in Python 3.14, 'onexc' exists since 3.12
-RMTREE_HANDLER = {'onexc': handle_remove_readonly} if sys.version_info >= (3, 12) else {'onerror': handle_remove_readonly}
-
 # Define the python versions the app should be compatible with
 PYTHON_VERSION = {}
 #PYTHON_VERSION['34'] = 'C:/Python34/python.exe'
@@ -72,6 +69,10 @@ def handle_remove_readonly(func, path, exc):
         func(path)
     else:
         raise
+
+
+# shutil.rmtree: 'onerror' was removed in Python 3.14, 'onexc' exists since 3.12
+RMTREE_HANDLER = {'onexc': handle_remove_readonly} if sys.version_info >= (3, 12) else {'onerror': handle_remove_readonly}
 
 
 def copy_and_overwrite(from_path, to_path, ignore_patterns=[]):
