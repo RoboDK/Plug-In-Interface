@@ -17,11 +17,11 @@
 
 from robodk import robolink, robomath, roboapps, robodialogs
 
-robolink.import_install('PySide2')
-from PySide2 import QtCore, QtGui, QtWidgets
-from PySide2.QtCore import Qt, QMimeData
-from PySide2.QtGui import QClipboard
-from PySide2.QtWidgets import QApplication
+robolink.import_install('PySide6', 'PySide6-Essentials==6.12.*')
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import Qt, QMimeData
+from PySide6.QtGui import QClipboard
+from PySide6.QtWidgets import QApplication
 
 robolink.import_install('numpy')
 import numpy as np
@@ -186,7 +186,7 @@ GLOBAL_MAX_DECIMALS_XYZ = 6  # Number of decimals used when copying a pose to th
 
 def copy_string_to_clipboard(string):
     """
-    Copy a string to the clipboard using PySide2.
+    Copy a string to the clipboard using PySide6.
     """
     mime_data = QMimeData()
     mime_data.setText(string)
@@ -196,7 +196,7 @@ def copy_string_to_clipboard(string):
 
 def get_string_from_clipboard():
     """
-    Get a string from the clipboard using PySide2.
+    Get a string from the clipboard using PySide6.
     """
     clipboard = QApplication.clipboard()
     mime_data = clipboard.mimeData()
@@ -207,14 +207,14 @@ def get_string_from_clipboard():
 
 def copy_point_to_clipboard(point):
     """
-    Copy a point (XYZIJK) to the clipboard using PySide2.
+    Copy a point (XYZIJK) to the clipboard using PySide6.
     """
     return copy_to_clipboard_matrix4x4(robomath.point_Zaxis_2_pose(point[0:3], point[3:6]))
 
 
 def get_point_from_clipboard():
     """
-    Get a point (XYZIJK) from the clipboard using PySide2.
+    Get a point (XYZIJK) from the clipboard using PySide6.
     """
     data = get_string_from_clipboard()
     if not data:
@@ -1564,7 +1564,7 @@ class CurvesTreeView(QtWidgets.QTreeView):
         # Open dialog
         offset = []
         dialog = BulkEditDialog(title="Offset Points", show_ijk=False, parent=self)
-        if dialog.exec_():
+        if dialog.exec():
             offset = dialog.getValues()[:3]
             offset = [x if x else 0 for x in offset]  # None to 0
         else:
@@ -1657,7 +1657,7 @@ class CurvesTreeView(QtWidgets.QTreeView):
 
         # Open dialog
         dialog = BulkEditDialog(title="Bulk Edit Points", show_ijk=True, parent=self)
-        if dialog.exec_():
+        if dialog.exec():
             values = dialog.getValues()
             self.model().blockSignals(True)
             for index in selected_curve_points + selected_points:
@@ -2589,14 +2589,14 @@ class QCurvesItemModel(QtGui.QStandardItemModel):
                 indexes.append(row_index)
         return indexes
 
-    def flags(self, index: QtCore.QModelIndex) -> QtCore.Qt.ItemFlags:
+    def flags(self, index: QtCore.QModelIndex) -> QtCore.Qt.ItemFlag:
         if not index.isValid():
-            return QtGui.Qt.ItemFlag.NoItemFlags
+            return QtCore.Qt.ItemFlag.NoItemFlags
 
-        if self.data(index, QtGui.Qt.DisplayRole) is None or index.column() == 0 or not self.COLS.get(index.column(), '_') in 'XYZφθ':
-            return QtGui.Qt.ItemFlag.ItemIsSelectable | QtGui.Qt.ItemFlag.ItemIsEnabled
+        if self.data(index, QtCore.Qt.DisplayRole) is None or index.column() == 0 or not self.COLS.get(index.column(), '_') in 'XYZφθ':
+            return QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEnabled
 
-        return QtGui.Qt.ItemFlag.ItemIsSelectable | QtGui.Qt.ItemFlag.ItemIsEditable | QtGui.Qt.ItemFlag.ItemIsEnabled
+        return QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEditable | QtCore.Qt.ItemFlag.ItemIsEnabled
 
     def headerData(self, section, orientation, role):
         if role == Qt.TextAlignmentRole:
@@ -2682,7 +2682,7 @@ class QCurvesItemModel(QtGui.QStandardItemModel):
 
         self.blockSignals(signal_blocked)
         if not signal_blocked:
-            self.dataChanged.emit(-1, -1, [Qt.EditRole])
+            self.dataChanged.emit(QtCore.QModelIndex(), QtCore.QModelIndex(), [Qt.EditRole])
 
         return True
 
@@ -2814,12 +2814,12 @@ class QCurvesItemModel(QtGui.QStandardItemModel):
         if not self.is_point_index(point_index) and not self.is_curve_point_index(point_index):
             return None
 
-        x = self.data(point_index.siblingAtColumn(1), QtGui.Qt.DisplayRole)
-        y = self.data(point_index.siblingAtColumn(2), QtGui.Qt.DisplayRole)
-        z = self.data(point_index.siblingAtColumn(3), QtGui.Qt.DisplayRole)
-        i = self.data(point_index.siblingAtColumn(4), QtGui.Qt.DisplayRole)
-        j = self.data(point_index.siblingAtColumn(5), QtGui.Qt.DisplayRole)
-        k = self.data(point_index.siblingAtColumn(6), QtGui.Qt.DisplayRole)
+        x = self.data(point_index.siblingAtColumn(1), QtCore.Qt.DisplayRole)
+        y = self.data(point_index.siblingAtColumn(2), QtCore.Qt.DisplayRole)
+        z = self.data(point_index.siblingAtColumn(3), QtCore.Qt.DisplayRole)
+        i = self.data(point_index.siblingAtColumn(4), QtCore.Qt.DisplayRole)
+        j = self.data(point_index.siblingAtColumn(5), QtCore.Qt.DisplayRole)
+        k = self.data(point_index.siblingAtColumn(6), QtCore.Qt.DisplayRole)
 
         return [x, y, z, i, j, k]
 
@@ -2841,9 +2841,9 @@ class QCurvesItemModel(QtGui.QStandardItemModel):
         child_X = QtGui.QStandardItem()
         child_Y = QtGui.QStandardItem()
         child_Z = QtGui.QStandardItem()
-        child_X.setData(x, QtGui.Qt.EditRole)
-        child_Y.setData(y, QtGui.Qt.EditRole)
-        child_Z.setData(z, QtGui.Qt.EditRole)
+        child_X.setData(x, QtCore.Qt.EditRole)
+        child_Y.setData(y, QtCore.Qt.EditRole)
+        child_Z.setData(z, QtCore.Qt.EditRole)
         child_X.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_Y.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_Z.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
@@ -2854,9 +2854,9 @@ class QCurvesItemModel(QtGui.QStandardItemModel):
         child_I = QtGui.QStandardItem()
         child_J = QtGui.QStandardItem()
         child_K = QtGui.QStandardItem()
-        child_I.setData(i, QtGui.Qt.EditRole)
-        child_J.setData(j, QtGui.Qt.EditRole)
-        child_K.setData(k, QtGui.Qt.EditRole)
+        child_I.setData(i, QtCore.Qt.EditRole)
+        child_J.setData(j, QtCore.Qt.EditRole)
+        child_K.setData(k, QtCore.Qt.EditRole)
         child_I.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_J.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_K.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
@@ -2866,20 +2866,20 @@ class QCurvesItemModel(QtGui.QStandardItemModel):
 
         child_psi = QtGui.QStandardItem()
         child_theta = QtGui.QStandardItem()
-        child_psi.setData(phi, QtGui.Qt.EditRole)
-        child_theta.setData(theta, QtGui.Qt.EditRole)
+        child_psi.setData(phi, QtCore.Qt.EditRole)
+        child_theta.setData(theta, QtCore.Qt.EditRole)
         child_psi.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_theta.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_psi.setEditable(True)
         child_theta.setEditable(True)
 
         child_tot_distance = QtGui.QStandardItem()
-        child_tot_distance.setData(9999.99, QtGui.Qt.EditRole)
+        child_tot_distance.setData(9999.99, QtCore.Qt.EditRole)
         child_tot_distance.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_tot_distance.setEditable(False)
 
         child_rel_distance = QtGui.QStandardItem()
-        child_rel_distance.setData(999.99, QtGui.Qt.EditRole)
+        child_rel_distance.setData(999.99, QtCore.Qt.EditRole)
         child_rel_distance.setData(QtCore.Qt.AlignRight, QtCore.Qt.TextAlignmentRole)
         child_rel_distance.setEditable(False)
 
@@ -3200,7 +3200,7 @@ class CurveEditor(QtWidgets.QMainWindow):
 
         action_select_all = menu_selection.addAction('Select All')
         action_select_all.setToolTip("Select All Rows")
-        action_select_all.setShortcut(QtGui.QKeySequence(QtCore.Qt.Modifier.CTRL + QtCore.Qt.Key_A))
+        action_select_all.setShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.SelectAll))
         action_select_all.triggered.connect(self.treeView.selectAll)
 
         action_select_curves = menu_selection.addAction('Select Curves')
@@ -3215,12 +3215,12 @@ class CurveEditor(QtWidgets.QMainWindow):
         action_moveUp = menu_selection.addAction('Move Up')
         action_moveUp.setToolTip("Move Selected Row Up")
         action_moveUp.triggered.connect(self.treeView.moveUp)
-        action_moveUp.setShortcut(QtGui.QKeySequence(QtCore.Qt.Modifier.ALT + QtCore.Qt.Key_Up))
+        action_moveUp.setShortcut(QtGui.QKeySequence('Alt+Up'))
 
         action_moveDown = menu_selection.addAction('Move Down')
         action_moveDown.setToolTip("Move Selected Row Down")
         action_moveDown.triggered.connect(self.treeView.moveDown)
-        action_moveDown.setShortcut(QtGui.QKeySequence(QtCore.Qt.Modifier.ALT + QtCore.Qt.Key_Down))
+        action_moveDown.setShortcut(QtGui.QKeySequence('Alt+Down'))
 
         #----------------------------------------
         # \ View
@@ -3652,7 +3652,7 @@ def runmain():
     app = roboapps.get_qt_app()
     editor = CurveEditor()
     editor.show()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())
 
 
 if __name__ == '__main__':

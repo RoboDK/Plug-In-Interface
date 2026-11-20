@@ -1,3 +1,2 @@
-PySide2==5.15.*
-multiprocessing
+PySide6-Essentials==6.12.*
 pygame
