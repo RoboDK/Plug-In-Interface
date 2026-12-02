@@ -90,6 +90,10 @@ void FormOpcSettings::on_btnClientListEndpoints_clicked(){
     foreach (QString endpt, endpoints){
         msg_txt.append(QString("<br><a href='%1'>%2</a>").arg(endpt).arg(endpt));
     }
+    if (endpoints.isEmpty()){
+        // Either the server is not reachable or it only offers secured endpoints, which this client can't use
+        msg_txt.append("<br>" + tr("No endpoint without security (SecurityPolicy None) found. See the log for details."));
+    }
     QMessageBox msg;
     msg.setWindowTitle(tr("Endpoints found"));
     msg.setText(msg_txt);
