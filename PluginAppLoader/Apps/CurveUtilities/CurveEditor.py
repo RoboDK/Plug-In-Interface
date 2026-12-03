@@ -49,6 +49,8 @@ ENABLE_CURVE_PREVIEW_POINTS = False  # TODO This crashes RoboDK when there is a 
 ENABLE_POINTS_PREVIEW = False  # Use RoboDK's default point preview for all points, only highlight selection
 
 COLOR_HIGHLIGHT = [0, 1, 1, 0.9]  # cyan
+RESERVED_HUE = 0.5  # Hue of COLOR_HIGHLIGHT (cyan = 180 deg), never used to color the curves
+RESERVED_HUE_BAND = 0.16  # Width of the hue band around cyan that is never used to color the curves (0.16 = +/- 29 deg)
 COLOR_ARROW = [0, 170 / 255, 0, 0.7]  # green
 #COLOR_POINT = [0, 170 / 255, 0, 0.7]  # green
 COLOR_POINT = [0, 0, 1, 0.7]  # RoboDK curve points blue
@@ -56,16 +58,16 @@ COLOR_POINT = [0, 0, 1, 0.7]  # RoboDK curve points blue
 # items
 ARROW_SIZE = 10
 ARROW_SIZE_FROM_RDK = False  # True once ARROW_SIZE is synced with RoboDK's SizeCurveArrow (v5.7.1+)
-POINT_SIZE = 4
+POINT_SIZE = 2
 CURVE_POINT_SIZE = 1.25
 CURVE_POINT_SIZE_RATIO = 1.0  # RoboDK's SizeCurvePoints ("Display curve points. Size:"), synced with RoboDK (+/- keys)
 RDK_POINT_RADIUS_RATIO = 1.0  # RoboDK's point sphere radius, as a ratio of POINT_SIZE/CURVE_POINT_SIZE (a smaller bead is hidden inside RoboDK's sphere)
-BEAD_OVERSIZE = 1.1  # Selection beads are slightly larger than RoboDK's points so they cover them
-BEAD_MIN_VIEW_RATIO = 0.003  # Minimum bead radius, as a ratio of the camera distance (keeps beads visible when zoomed out, ~5 px)
-VIEW_DISTANCE = 0  # Distance (mm) from the RoboDK camera to the edited item, synced with RoboDK
+BEAD_SPHERE_SCALE = 1.15  # Selection bead radius, as a ratio of RoboDK's point sphere radius (> 1 to cover it, otherwise the bead is hidden inside)
+BEAD_SPHERE_STACKS = 6  # Number of latitude bands of the bead mesh (the sphere has 2 * STACKS longitude slices)
 
 # display
 CURVE_LINE_SIZE = 1
+TOOLBAR_ICON_SIZE = 28  # Size (px) of the Curve Editor toolbar icons
 
 ROOT = Path(__file__).resolve().parent  # Folder of this App, used to locate resources such as icons
 if Path(__file__).suffix != ".py":
@@ -92,18 +94,35 @@ def calculate_curve_length(curve_points):  # TODO: Add travel length as a statis
 
 def bead_radius(base_size):
     """
-    Radius of the selection bead (mm).
-    Up close, it matches RoboDK's point spheres: base size (mm) scaled by SizeCurvePoints (+/- keys).
-    Zoomed out, it keeps a minimum size on screen so it stays visible.
+    Radius of the selection bead (mm): slightly larger than RoboDK's point sphere, which scales with SizeCurvePoints (+/- keys).
     """
-    return max(base_size * RDK_POINT_RADIUS_RATIO * CURVE_POINT_SIZE_RATIO * BEAD_OVERSIZE, VIEW_DISTANCE * BEAD_MIN_VIEW_RATIO)
+    return base_size * RDK_POINT_RADIUS_RATIO * CURVE_POINT_SIZE_RATIO * BEAD_SPHERE_SCALE
 
 
-def bead_display(base_size):
-    """RoboDK 'Display' parameter for selection beads"""
-    r = bead_radius(base_size)
-    color = COLOR_HIGHLIGHT[:3] + [1]  # Opaque: transparent beads interfere with RoboDK's zoom under the mouse cursor
-    return f'PARTICLE=SPHERE({r:.3f},{POINT_SIZE*10}) COLOR={rgba2hex(base1to255(color))}'
+def bead_sphere_triangles(center, radius, stacks=BEAD_SPHERE_STACKS):
+    """
+    Triangles (list of [x,y,z], 3 vertices per triangle) of a UV sphere around a point.
+    A mesh (AddShape) is used rather than a sphere particle (PARTICLE=SPHERE): particles strongly disturb RoboDK's zoom under the mouse cursor.
+    """
+    cx, cy, cz = center[0], center[1], center[2]
+    slices = 2 * stacks
+
+    def sphere_point(i, j):
+        theta = math.pi * i / stacks  # 0 (top) to pi (bottom)
+        phi = 2 * math.pi * j / slices
+        return [cx + radius * math.sin(theta) * math.cos(phi), cy + radius * math.sin(theta) * math.sin(phi), cz + radius * math.cos(theta)]
+
+    triangles = []
+    for i in range(stacks):
+        for j in range(slices):
+            p00, p01 = sphere_point(i, j), sphere_point(i, j + 1)
+            p10, p11 = sphere_point(i + 1, j), sphere_point(i + 1, j + 1)
+            # Both windings (double-sided), so the sphere is visible whatever face culling RoboDK applies
+            if i > 0:
+                triangles += [p00, p10, p01, p00, p01, p10]  # Skip the degenerate triangle at the top pole
+            if i < stacks - 1:
+                triangles += [p01, p10, p11, p01, p11, p10]  # Skip the degenerate triangle at the bottom pole
+    return triangles
 
 
 def draw_wire_arrows(wire, invert, ratio_spacing, size_curve_arrow):
@@ -443,12 +462,18 @@ def base1toQColor(color):
 
 
 def get_distinct_color(index, total_indices):
-    """Get a repeatable distinctive color out of N distinct colors"""
+    """
+    Get a repeatable distinctive color out of N distinct colors.
+    Hues close to cyan are skipped: cyan (COLOR_HIGHLIGHT) is reserved for the selected curve.
+    """
     if total_indices <= 0:
         raise ValueError("Total indices must be greater than 0")
 
-    # Ensure unique hue for each index
-    hue = index / total_indices
+    # Ensure unique hue for each index, spread over the color wheel without the cyan band
+    band_start = RESERVED_HUE - RESERVED_HUE_BAND / 2
+    hue = (index / total_indices) * (1 - RESERVED_HUE_BAND)
+    if hue >= band_start:
+        hue += RESERVED_HUE_BAND  # Jump over the cyan band
     saturation = 0.7  # Fixed saturation
     lightness = 0.5  # Fixed lightness
 
@@ -540,6 +565,7 @@ class RoboDKManager(metaclass=Singleton):
         self.object_points_preview = {}
         self.object_curves_arrows_preview = {}  # arrows along the curve
         self.object_curves_points_preview = {}  # selected points in a curve
+        self._bead_sources = {}  # Selection bead item handle -> arguments of _add_bead_preview
 
         self._enable_curve_arrows_previews = ENABLE_CURVE_PREVIEW_ARROWS
         self._enable_curve_points_previews = ENABLE_CURVE_PREVIEW_POINTS
@@ -559,6 +585,20 @@ class RoboDKManager(metaclass=Singleton):
     def enable_points_previews(self, enable):
         self._enable_points_previews = enable
 
+    def _add_bead_preview(self, points, item, name, base_size):
+        """
+        Create the selection beads (cyan spheres) on the selected points, as a single mesh attached to the source item.
+        """
+        radius = bead_radius(base_size)
+        triangles = []
+        for p in points:
+            triangles += bead_sphere_triangles(p, radius)
+        mesh = robomath.Mat(triangles).tr()  # 3xN, one column per vertex
+        preview_item = self.RDK.AddShape([mesh, COLOR_HIGHLIGHT[:3] + [1]])  # Opaque
+        self._attach_preview(preview_item, item, name)
+        self._bead_sources[preview_item.item] = (points, item, name, base_size)  # To rebuild the beads when the point size changes
+        return preview_item
+
     def _attach_preview(self, preview_item, item, name):
         """
         Attach a temporary preview item to its source item, so that its points are expressed in the source item geometry frame.
@@ -577,17 +617,19 @@ class RoboDKManager(metaclass=Singleton):
 
     def refresh_bead_size(self, render_status=True):
         """
-        Update the size of existing selection beads (i.e. when the point size or the camera distance changes in RoboDK).
+        Update the size of existing selection beads (i.e. when the point size changes in RoboDK, +/- keys).
+        The beads are meshes: they are rebuilt with the new radius.
         """
         if render_status:
             self.RDK.Render(False)
 
-        for preview_item in self.object_points_preview.values():
-            if preview_item.Valid():
-                preview_item.setParam('Display', bead_display(POINT_SIZE))
-        for preview_item in self.object_curves_points_preview.values():
-            if preview_item.Valid():
-                preview_item.setParam('Display', bead_display(CURVE_POINT_SIZE))
+        for previews in (self.object_points_preview, self.object_curves_points_preview):
+            for item, preview_item in list(previews.items()):
+                source = self._bead_sources.pop(preview_item.item, None)
+                if source is None or not preview_item.Valid():
+                    continue
+                preview_item.Delete()
+                previews[item] = self._add_bead_preview(*source)
 
         if render_status:
             self.RDK.Render(True)
@@ -657,11 +699,7 @@ class RoboDKManager(metaclass=Singleton):
         if render_status:
             self.RDK.Render(False)
 
-        self.object_points_preview[item] = self.RDK.AddPoints(selected_points, 0, False, robolink.PROJECTION_NONE)
-        preview_item = self.object_points_preview[item]
-
-        self._attach_preview(preview_item, item, self.POINT_NAME)
-        preview_item.setParam('Display', bead_display(POINT_SIZE))
+        self.object_points_preview[item] = self._add_bead_preview(selected_points, item, self.POINT_NAME, POINT_SIZE)
 
         if render_status:
             self.RDK.Render(True)
@@ -725,10 +763,8 @@ class RoboDKManager(metaclass=Singleton):
             self.RDK.Render(False)
 
         # Simply put the curves in bold
-        s = f' LINEW={CURVE_LINE_SIZE*5}'
-        if item in self.object_points and self.object_points[item]:
-            s += f'PARTICLE=SPHERE({POINT_SIZE},{POINT_SIZE*10}) COLOR={rgba2hex(base1to255(COLOR_POINT))}'
-        item.setParam('Display', s)
+        # No PARTICLE=SPHERE here: a fixed particle size is far too large on small parts, and particles disturb RoboDK's zoom under the mouse cursor
+        item.setParam('Display', f' LINEW={CURVE_LINE_SIZE*5}')
 
         curves = self.object_curves[item]
         total_indices = len(curves)  #sum([len(c) for c in curves])
@@ -795,10 +831,7 @@ class RoboDKManager(metaclass=Singleton):
                 self.object_curves_points_preview[item].Delete()
             del self.object_curves_points_preview[item]
         if fake_curve:
-            self.object_curves_points_preview[item] = self.RDK.AddPoints(fake_curve, 0, False, robolink.PROJECTION_NONE)
-            preview_item = self.object_curves_points_preview[item]
-            self._attach_preview(preview_item, item, self.POINT_NAME)
-            preview_item.setParam('Display', bead_display(CURVE_POINT_SIZE))
+            self.object_curves_points_preview[item] = self._add_bead_preview(fake_curve, item, self.POINT_NAME, CURVE_POINT_SIZE)
 
         if render_status:
             self.RDK.Render(True)
@@ -3100,9 +3133,9 @@ class CurveEditor(QtWidgets.QMainWindow):
                 # Some API calls were added in RoboDK v5.7.1
                 self._user_settings[cmd] = type(value)(self.RDK.Command(cmd))
 
-                # Allow user to increase the size
+                # Keep the user's sizes: a minimum size makes the points far too large on small parts
                 if cmd in ['SizeRatioCurves', 'SizeCurvePoints', 'SizeNormals', 'SizeCurveArrow']:
-                    self._app_settings[cmd] = max(self._user_settings[cmd], value)
+                    self._app_settings[cmd] = self._user_settings[cmd]
                     value = self._app_settings[cmd]
             except (TypeError, ValueError):
                 pass  # Older versions of RoboDK do not support this command
@@ -3124,8 +3157,9 @@ class CurveEditor(QtWidgets.QMainWindow):
         self.selection_thread.selection_changed.connect(self.selectionChanged)
         self.selection_thread.display_size_changed.connect(self.displaySizeChanged)
         self.selection_thread.feature_selected.connect(self.featureSelected)
-        self.selection_thread.view_changed.connect(self.viewChanged)
         self.selection_thread.start()
+
+        self.set_normal_to_dialog = None  # "Set Normal To..." dialog, created on demand
 
     def initUI(self):
         self.setWindowTitle("Curve Editor")
@@ -3271,29 +3305,33 @@ class CurveEditor(QtWidgets.QMainWindow):
 
         menu_transform = menu_bar.addMenu("Transform")
 
-        menu_transform.addAction('Merge Curves').triggered.connect(self.treeView.mergeCurves)
-        menu_transform.addAction('Reverse Curve(s)').triggered.connect(self.treeView.reverseCurve)
-        menu_transform.addAction('Convert Curve(s) to Points').triggered.connect(self.treeView.curvesToPoints)
-        menu_transform.addAction('Convert Point(s) to Curve').triggered.connect(self.treeView.pointsToCurve)
-        menu_transform.addSeparator()
+        # Ordered from the most used to the least used, grouped like the toolbar
 
-        menu_transform.addAction('Offset Curve(s) Points (Relative)').triggered.connect(self.treeView.filterOffsetPoints)
-        menu_transform.addAction('Offset Curve(s) Points (Along Normal)').triggered.connect(self.treeView.filterOffsetPointsIJK)
-        menu_transform.addAction('Offset Curve(s) Points (Tangent)').triggered.connect(self.treeView.filterOffsetPointsSideways)
-        menu_transform.addSeparator()
-
-        menu_transform.addAction('Project Curve(s) Points on Surface').triggered.connect(self.treeView.filterProjectPoints)
-        menu_transform.addSeparator()
-
-        menu_transform.addAction('Bulk Edit Points (Absolute)').triggered.connect(self.treeView.filterBulkEditPoints)
+        # Normals
+        menu_transform.addAction('Set Normal To...').triggered.connect(self.openSetNormalToDialog)
         menu_transform.addAction('Flip Normals').triggered.connect(self.treeView.filterFlipIJK)
+        menu_set_normals = menu_transform.addMenu('Set Normals')
+        menu_set_normals.addAction('Absolute').triggered.connect(self.treeView.filterSetNormals)
+        menu_set_normals.addAction('Relative').triggered.connect(self.treeView.filterSetNormalsRelative)
+        menu_set_normals.addAction('Tangent').triggered.connect(self.treeView.filterSetNormalsTangent)
         menu_transform.addAction('Average Normals').triggered.connect(self.treeView.filterAverageNormals)
         menu_transform.addSeparator()
 
-        menu_transform.addAction('Set Normals (Absolute)').triggered.connect(self.treeView.filterSetNormals)
-        menu_transform.addAction('Set Normals (Relative)').triggered.connect(self.treeView.filterSetNormalsRelative)
-        menu_transform.addAction('Set Normals (Tangent)').triggered.connect(self.treeView.filterSetNormalsTangent)
+        # Curve structure
+        menu_transform.addAction('Reverse Curve(s)').triggered.connect(self.treeView.reverseCurve)
+        menu_transform.addAction('Merge Curves').triggered.connect(self.treeView.mergeCurves)
+        menu_convert = menu_transform.addMenu('Convert')
+        menu_convert.addAction('Curve(s) to Points').triggered.connect(self.treeView.curvesToPoints)
+        menu_convert.addAction('Point(s) to Curve').triggered.connect(self.treeView.pointsToCurve)
         menu_transform.addSeparator()
+
+        # Point positions
+        menu_offset = menu_transform.addMenu('Offset Curve(s) Points')
+        menu_offset.addAction('Relative').triggered.connect(self.treeView.filterOffsetPoints)
+        menu_offset.addAction('Along Normal').triggered.connect(self.treeView.filterOffsetPointsIJK)
+        menu_offset.addAction('Tangent').triggered.connect(self.treeView.filterOffsetPointsSideways)
+        menu_transform.addAction('Project Curve(s) Points on Surface').triggered.connect(self.treeView.filterProjectPoints)
+        menu_transform.addAction('Bulk Edit Points (Absolute)').triggered.connect(self.treeView.filterBulkEditPoints)
 
         #----------------------------------------
         # \ Filters (can change the number of points)
@@ -3326,57 +3364,39 @@ class CurveEditor(QtWidgets.QMainWindow):
         #====================================================
 
         toolbar = QtWidgets.QToolBar("Feature")
-        #toolbar.setFloatable(False)
-        #toolbar.setMovable(False)
-        # TODO toolbar.setContextMenuPolicy(QtCore.Qt.PreventContextMenu)
+        toolbar.setIconSize(QtCore.QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE))
+        toolbar.setToolButtonStyle(Qt.ToolButtonIconOnly)
 
-        #-------------------------------------
-        # Move points or curves
+        def add_tool(icon, tooltip, slot):
+            action = toolbar.addAction(QtGui.QIcon(str(ROOT / "icons" / f"{icon}.svg")), '')
+            action.setToolTip(tooltip)
+            action.triggered.connect(slot)
+            return action
+
+        # Toolbar order, from the most used (left) to the most destructive (right):
+        # set normals | curve structure | row order | cleanup | clipboard | delete
+        add_tool('set_normal_to', 'Set Normal To...', self.openSetNormalToDialog)
+
         toolbar.addSeparator()
-        action_moveUp = toolbar.addAction('↑')
-        action_moveDown = toolbar.addAction('↓')
-        action_moveUp.setToolTip("Move Up")
-        action_moveDown.setToolTip("Move Down")
-        action_moveUp.triggered.connect(self.treeView.moveUp)
-        action_moveDown.triggered.connect(self.treeView.moveDown)
+        add_tool('reverse', 'Reverse Curve(s)', self.treeView.reverseCurve)
+        add_tool('merge', 'Merge Curves', self.treeView.mergeCurves)
 
-        # Sort and merge curves
         toolbar.addSeparator()
-        action_reverse = toolbar.addAction('⇵')
-        action_merge = toolbar.addAction('⧉')
-        action_reverse.setToolTip("Reverse Curve")
-        action_merge.setToolTip("Merge Curves")
-        action_reverse.triggered.connect(self.treeView.reverseCurve)
-        action_merge.triggered.connect(self.treeView.mergeCurves)
+        add_tool('move_up', 'Move Up (Alt+Up)', self.treeView.moveUp)
+        add_tool('move_down', 'Move Down (Alt+Down)', self.treeView.moveDown)
 
-        # Remove duplicates in curves
         toolbar.addSeparator()
-        action_duplicates = toolbar.addAction('≈')
-        action_duplicates.setToolTip("Remove duplicates")
-        action_duplicates.triggered.connect(self.treeView.filterRemoveDuplicates)
+        add_tool('duplicates', 'Remove Duplicated Points', self.treeView.filterRemoveDuplicates)
 
-        # Project points on surface
-        action_project = toolbar.addAction('⭳')  # ⤢
-        action_project.setToolTip("Project on surface")
-        action_project.triggered.connect(self.treeView.filterProjectPoints)
-
-        #-------------------------------------
-        # Clipboard
         toolbar.addSeparator()
-        copy_action = toolbar.addAction('Copy')
-        copy_action.setToolTip("Copy")
-        copy_action.triggered.connect(self.treeView.copySelection)
+        add_tool('copy', 'Copy (Ctrl+C)', self.treeView.copySelection)
+        add_tool('paste', 'Paste (Ctrl+V)', self.treeView.pasteToSelection)
 
-        paste_action = toolbar.addAction('Paste')
-        paste_action.setToolTip("Paste")
-        paste_action.triggered.connect(self.treeView.pasteToSelection)
-
-        #-------------------------------------
-        # Delete points or curves
-        toolbar.addSeparator()
-        action_delete = toolbar.addAction('X')
-        action_delete.setToolTip("Delete")
-        action_delete.triggered.connect(self.treeView.deleteSelection)
+        # Delete is isolated on the right, in red, to avoid clicking it by mistake
+        spacer = QtWidgets.QWidget(toolbar)
+        spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
+        toolbar.addWidget(spacer)
+        add_tool('delete', 'Delete (Del)', self.treeView.deleteSelection)
 
         #-------------------------------------
         layout = QtWidgets.QVBoxLayout(centralWidget)
@@ -3392,7 +3412,25 @@ class CurveEditor(QtWidgets.QMainWindow):
         self.setGeometry(0, 0, w, h)
         self.move(screenSize.right() - w, screenSize.top())
 
+    def openSetNormalToDialog(self):
+        """Open the "Set Normal To..." dialog: the user clicks a surface in RoboDK, then applies its normals to the selected points."""
+        if not self.model.object_item():
+            robodialogs.ShowMessage('Select an object with curves or points in RoboDK first.', 'Set Normal To...')
+            return
+
+        if self.set_normal_to_dialog is None:
+            self.set_normal_to_dialog = SetNormalToDialog(self)
+            self.set_normal_to_dialog.finished.connect(lambda result: self.selection_thread.setPickMode(False))
+            self.selection_thread.surface_picked.connect(self.set_normal_to_dialog.surfacePicked)
+
+        self.selection_thread.setPickMode(True)
+        self.set_normal_to_dialog.show()
+        self.set_normal_to_dialog.raise_()
+        self.set_normal_to_dialog.activateWindow()
+
     def closeEvent(self, event):  # override
+        if self.set_normal_to_dialog is not None:
+            self.set_normal_to_dialog.close()
         self.selection_thread.requestInterruption()
         self.selection_thread.wait(500)
 
@@ -3409,11 +3447,6 @@ class CurveEditor(QtWidgets.QMainWindow):
         self.showAllSections()
         self.treeView.expandAll()
 
-        try:
-            self.viewChanged(*self.RDK.ViewPose().inv().Pos())  # Initial bead size for this item
-        except Exception:
-            pass  # The bead size is updated on the next camera move
-
     def displaySizeChanged(self, arrow_size, curve_point_size):
         """Rescale the selection beads when the point size changes in RoboDK (+/- keys)"""
         global ARROW_SIZE, CURVE_POINT_SIZE_RATIO
@@ -3421,20 +3454,6 @@ class CurveEditor(QtWidgets.QMainWindow):
         CURVE_POINT_SIZE_RATIO = curve_point_size
         if DEBUG_LEVEL:
             print(f'Display sizes: SizeCurveArrow={arrow_size}, SizeCurvePoints={curve_point_size}, curve bead radius={bead_radius(CURVE_POINT_SIZE):.3f} mm')
-        self.RDKM.refresh_bead_size()
-
-    def viewChanged(self, x, y, z):
-        """Rescale the selection beads when the camera distance to the edited item changes (zoom)"""
-        global VIEW_DISTANCE
-        selected_item = self.model.object_item()
-        if not selected_item:
-            return
-
-        distance = robomath.distance([x, y, z], selected_item.PoseAbs().Pos())
-        if VIEW_DISTANCE > 0 and abs(distance - VIEW_DISTANCE) / VIEW_DISTANCE < 0.05:
-            return  # Not worth updating
-
-        VIEW_DISTANCE = distance
         self.RDKM.refresh_bead_size()
 
     def featureSelected(self, item_str, feature_type, feature_id):
@@ -3477,13 +3496,20 @@ class SelectionThread(QtCore.QThread):
     selection_changed = QtCore.Signal(list)
     display_size_changed = QtCore.Signal(float, float)  # SizeCurveArrow, SizeCurvePoints
     feature_selected = QtCore.Signal(str, int, int)  # item (as str), feature type (-1: no section), feature id
-    view_changed = QtCore.Signal(float, float, float)  # camera position (mm, absolute)
+    surface_picked = QtCore.Signal(str, int)  # item (as str), surface feature id (pick mode only)
 
     DISPLAY_SIZE_POLL_S = 0.25
-    VIEW_POLL_S = 0.1
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._pick_mode = False  # While True, clicks in RoboDK pick a surface instead of loading an item in the editor
+        self._pick_mode_changed = False
+
+    def setPickMode(self, enabled):
+        """Enable or disable the surface pick mode (used by the "Set Normal To..." dialog)."""
+        if enabled != self._pick_mode:
+            self._pick_mode = enabled
+            self._pick_mode_changed = True
 
     def run(self) -> None:
         RDK = robolink.Robolink()
@@ -3491,25 +3517,12 @@ class SelectionThread(QtCore.QThread):
         active_station = RDK.ActiveStation()
         display_sizes_prev = None
         display_sizes_tic = 0
-        view_prev = None
-        view_tic = 0
         loaded_items = []  # Items currently loaded in the editor
         cleared_by_us = False  # The RoboDK selection was cleared by this thread, not by the user
         while True:
             robomath.pause(0.01)
             if self.isInterruptionRequested():
                 return
-
-            # Track the camera (zoom) to keep the selection beads visible when zoomed out
-            if time.time() - view_tic > self.VIEW_POLL_S:
-                view_tic = time.time()
-                try:
-                    camera = RDK.ViewPose().inv().Pos()  # ViewPose is the station with respect to the camera
-                    if camera != view_prev:
-                        view_prev = camera
-                        self.view_changed.emit(*camera)
-                except Exception:
-                    pass  # Try again on the next poll
 
             # Track the curve arrow and curve point sizes (+/- keys in RoboDK) to rescale the selection beads
             if ARROW_SIZE_FROM_RDK and time.time() - display_sizes_tic > self.DISPLAY_SIZE_POLL_S:
@@ -3531,6 +3544,33 @@ class SelectionThread(QtCore.QThread):
                 loaded_items = []
                 cleared_by_us = False
                 self.selection_changed.emit([])
+                continue
+
+            # Pick mode: a click on a surface is sent to the "Set Normal To..." dialog, the editor keeps its item.
+            # Like a sensor bypass: the normal selection logic below is skipped while picking.
+            if self._pick_mode_changed:
+                self._pick_mode_changed = False
+                RDK.setSelection([])  # Start from an empty selection to detect the next click (rising edge)
+                selected_items_prev = []
+                cleared_by_us = False
+                continue
+
+            if self._pick_mode:
+                selection = [x for x in RDK.Selection() if x.type in cutools.CURVE_HOLDER_TYPES]
+                if not selection:
+                    continue
+
+                # Read the feature only on the click: while an item stays selected, RoboDK updates the feature on mouse hover
+                try:
+                    is_selected, feature_type, feature_id = selection[0].SelectedFeature()
+                    if is_selected and feature_type == robolink.FEATURE_SURFACE:
+                        if DEBUG_LEVEL:
+                            print(f'Surface picked: {selection[0].Name()}, surface {feature_id}')
+                        self.surface_picked.emit(str(selection[0].item), feature_id)
+                except Exception:
+                    pass  # Not a surface (curve, point, item only...), wait for the next click
+
+                RDK.setSelection([])  # Ready for the next click, and avoids loading the clicked item when leaving pick mode
                 continue
 
             selection = [x for x in RDK.Selection() if x.type in cutools.CURVE_HOLDER_TYPES]
@@ -3577,6 +3617,235 @@ class SelectionThread(QtCore.QThread):
                 # this also removes RoboDK's whole-item highlight that hides the selected section highlight.
                 cleared_by_us = True
                 RDK.setSelection([])
+
+
+class SetNormalToDialog(QtWidgets.QDialog):
+    """
+    "Set Normal To..." dialog.
+    The user clicks a surface (face) of any object in RoboDK, then the normals of the selected points are set to the normal of that surface.
+    The positions (XYZ) are not changed. The normals point out of the surface, so that the tool approaches from the opposite direction.
+    """
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+        self.surface_item = None  # Item that holds the clicked surface
+        self.surface_id = -1  # Surface (feature) id of the clicked surface
+        self.triangles = None  # Triangles of the clicked surface, Nx3x3 (object coordinates)
+        self.triangle_normals = None  # Unit normals of the triangles, Nx3 (object coordinates)
+
+        self.setWindowTitle('Set Normal To...')
+        self.setWindowFlag(Qt.WindowStaysOnTopHint)
+        self.setModal(False)  # The user must be able to click in RoboDK and select points in the editor
+        self.initUI()
+
+    def initUI(self):
+        layout = QtWidgets.QVBoxLayout(self)
+
+        self.surface_label = QtWidgets.QLabel(self)
+        self.surface_label.setWordWrap(True)
+        layout.addWidget(self.surface_label)
+
+        self.flip_check = QtWidgets.QCheckBox('Flip (normals point into the surface)', self)
+        self.flip_check.setToolTip('Use this if the surface of the CAD model is inverted and the normals point the wrong way.')
+        layout.addWidget(self.flip_check)
+
+        buttons = QtWidgets.QHBoxLayout()
+        self.apply_button = QtWidgets.QPushButton('Apply', self)
+        self.apply_button.clicked.connect(self.apply)
+        close_button = QtWidgets.QPushButton('Close', self)
+        close_button.clicked.connect(self.reject)
+        buttons.addStretch()
+        buttons.addWidget(self.apply_button)
+        buttons.addWidget(close_button)
+        layout.addLayout(buttons)
+
+        self.clearSurface()
+
+    def clearSurface(self):
+        self.surface_item = None
+        self.surface_id = -1
+        self.triangles = None
+        self.triangle_normals = None
+        self.surface_label.setText('<b>Select the surface:</b>')
+        self.apply_button.setEnabled(False)
+
+    def showEvent(self, event):  # override
+        self.clearSurface()  # A new surface must be picked each time the dialog is opened
+        super().showEvent(event)
+
+    def surfacePicked(self, item_str, surface_id):
+        """Called by the selection thread when a surface is clicked in RoboDK (pick mode)."""
+        if not self.isVisible():
+            return
+
+        item = robolink.Item(self.editor.RDK, item_str)
+        if not item.Valid(True):
+            return
+
+        try:
+            mesh, _ = item.GetPoints(robolink.FEATURE_OBJECT_MESH, surface_id)
+        except Exception as e:
+            self.surface_label.setText(f'<b>Surface:</b> could not read the surface of {item.Name()} ({e}). Click another surface.')
+            return
+
+        triangles, normals = surface_triangles(mesh)
+        if triangles is None:
+            self.surface_label.setText(f'<b>Surface:</b> {item.Name()} has no valid triangles on this surface. Click another surface.')
+            self.apply_button.setEnabled(False)
+            return
+
+        self.surface_item = item
+        self.surface_id = surface_id
+        self.triangles = triangles
+        self.triangle_normals = normals
+        self.surface_label.setText(f'<b>Surface:</b> {item.Name()}, surface {surface_id + 1} ({len(triangles)} triangles)')
+        self.apply_button.setEnabled(True)
+
+    def apply(self):
+        if self.triangles is None or not self.surface_item.Valid(True):
+            self.clearSurface()
+            return
+
+        model = self.editor.model
+        curve_item = model.object_item()
+        if not curve_item:
+            robodialogs.ShowMessage('Select an object with curves or points in RoboDK first.', 'Set Normal To...')
+            return
+
+        selected_curve_points, selected_points = self.editor.treeView.selectedPointsOrAll()
+        indexes = selected_curve_points + selected_points
+        if not indexes:
+            return
+
+        # Curve points are relative to the curve object, the surface is relative to the surface object.
+        # Pose to express the curve points in the surface object coordinates (identity if it is the same object).
+        if self.surface_item == curve_item:
+            pose_curve2surface = robomath.eye(4)
+        else:
+            pose_curve2surface = geometry_pose_abs(self.surface_item).inv() * geometry_pose_abs(curve_item)
+        rot_surface2curve = np.array(pose_curve2surface.inv().Rot33().rows, dtype=float)  # Rotation only, for the normals
+
+        points = [model.getPointData(index) for index in indexes]
+        xyz = np.array([(pose_curve2surface * p[:3]) for p in points], dtype=float)
+
+        new_normals = closest_triangle_normals(xyz, self.triangles, self.triangle_normals)
+        new_normals = new_normals @ rot_surface2curve.T  # Back to the curve object coordinates
+        if self.flip_check.isChecked():
+            new_normals = -new_normals
+
+        model.blockSignals(True)
+        for index, point, normal in zip(indexes, points, new_normals):
+            x, y, z = point[:3]
+            model.editPointData(index, [x, y, z, float(normal[0]), float(normal[1]), float(normal[2])])  # Keep XYZ, set new IJK
+        model.blockSignals(False)
+        model.on_data_changed()
+
+
+def geometry_pose_abs(item):
+    """Absolute pose of the frame where the curves, points and mesh of an item are stored (object origin, or robot flange for tools)."""
+    if item.type == robolink.ITEM_TYPE_TOOL:
+        robot = item.Parent()
+        return robot.PoseAbs() * robot.SolveFK(robot.Joints())
+    return item.PoseAbs()
+
+
+def surface_triangles(mesh):
+    """
+    Convert a surface mesh from GetPoints(FEATURE_OBJECT_MESH) (3 rows per triangle, XYZ or XYZijk) into triangles and unit normals.
+
+    :return: (triangles Nx3x3, normals Nx3), or (None, None) if there are no valid triangles
+    """
+    mesh = np.array(mesh, dtype=float)
+    if mesh.ndim != 2 or mesh.shape[0] < 3 or mesh.shape[1] < 3:
+        return None, None
+
+    n = mesh.shape[0] // 3
+    mesh = mesh[:n * 3].reshape(n, 3, -1)
+    triangles = mesh[:, :, :3]
+
+    # Normal from the vertex order (right-hand rule)
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+
+    # If RoboDK provides the normals (ijk), use them to orient the triangle normal outward
+    if mesh.shape[2] >= 6:
+        given = mesh[:, :, 3:6].sum(axis=1)
+        flip = np.einsum('ij,ij->i', normals, given) < 0
+        normals[flip] *= -1
+
+    valid = lengths > 1e-12  # Skip degenerated triangles (zero area)
+    if not np.any(valid):
+        return None, None
+
+    return triangles[valid], normals[valid] / lengths[valid, None]
+
+
+def closest_triangle_normals(xyz, triangles, normals):
+    """
+    For each point, find the closest triangle of the surface and return its normal.
+
+    :param xyz: Mx3 points
+    :param triangles: Nx3x3 triangles
+    :param normals: Nx3 unit normals of the triangles
+    :return: Mx3 unit normals
+    """
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    ab, ac, bc = b - a, c - a, c - b
+    result = np.zeros((len(xyz), 3))
+    for i, p in enumerate(xyz):
+        closest = closest_points_on_triangles(p, a, b, c, ab, ac, bc)
+        distances = np.einsum('ij,ij->i', closest - p, closest - p)
+        result[i] = normals[np.argmin(distances)]
+    return result
+
+
+def closest_points_on_triangles(p, a, b, c, ab, ac, bc):
+    """Closest point to p on each triangle (a, b, c), vectorized over the triangles (Ericson, Real-Time Collision Detection, 5.1.5)."""
+
+    def dot(u, v):
+        return np.einsum('ij,ij->i', u, v)
+
+    def safe_div(num, den):
+        return np.divide(num, den, out=np.zeros_like(num), where=np.abs(den) > 1e-18)
+
+    ap, bp, cp = p - a, p - b, p - c
+    d1, d2 = dot(ab, ap), dot(ac, ap)
+    d3, d4 = dot(ab, bp), dot(ac, bp)
+    d5, d6 = dot(ab, cp), dot(ac, cp)
+    va = d3 * d6 - d5 * d4
+    vb = d5 * d2 - d1 * d6
+    vc = d1 * d4 - d3 * d2
+
+    # Inside the triangle (default)
+    denom = va + vb + vc
+    v = safe_div(vb, denom)
+    w = safe_div(vc, denom)
+    closest = a + ab * v[:, None] + ac * w[:, None]
+
+    # Regions, from the lowest to the highest priority (later ones override)
+    on_bc = (va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0)
+    t = safe_div(d4 - d3, (d4 - d3) + (d5 - d6))
+    closest = np.where(on_bc[:, None], b + bc * t[:, None], closest)
+
+    on_ac = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
+    t = safe_div(d2, d2 - d6)
+    closest = np.where(on_ac[:, None], a + ac * t[:, None], closest)
+
+    at_c = (d6 >= 0) & (d5 <= d6)
+    closest = np.where(at_c[:, None], c, closest)
+
+    on_ab = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
+    t = safe_div(d1, d1 - d3)
+    closest = np.where(on_ab[:, None], a + ab * t[:, None], closest)
+
+    at_b = (d3 >= 0) & (d4 <= d3)
+    closest = np.where(at_b[:, None], b, closest)
+
+    at_a = (d1 <= 0) & (d2 <= 0)
+    closest = np.where(at_a[:, None], a, closest)
+
+    return closest
 
 
 class BulkEditDialog(QtWidgets.QDialog):
