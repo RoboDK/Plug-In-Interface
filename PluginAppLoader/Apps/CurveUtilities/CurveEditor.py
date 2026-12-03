@@ -3160,6 +3160,7 @@ class CurveEditor(QtWidgets.QMainWindow):
         self.selection_thread.start()
 
         self.set_normal_to_dialog = None  # "Set Normal To..." dialog, created on demand
+        self.move_to_surface_dialog = None  # "Move To Surface..." dialog, created on demand
 
     def initUI(self):
         self.setWindowTitle("Curve Editor")
@@ -3309,6 +3310,7 @@ class CurveEditor(QtWidgets.QMainWindow):
 
         # Normals
         menu_transform.addAction('Set Normal To...').triggered.connect(self.openSetNormalToDialog)
+        menu_transform.addAction('Move To Surface...').triggered.connect(self.openMoveToSurfaceDialog)
         menu_transform.addAction('Flip Normals').triggered.connect(self.treeView.filterFlipIJK)
         menu_set_normals = menu_transform.addMenu('Set Normals')
         menu_set_normals.addAction('Absolute').triggered.connect(self.treeView.filterSetNormals)
@@ -3376,6 +3378,7 @@ class CurveEditor(QtWidgets.QMainWindow):
         # Toolbar order, from the most used (left) to the most destructive (right):
         # set normals | curve structure | row order | cleanup | clipboard | delete
         add_tool('set_normal_to', 'Set Normal To...', self.openSetNormalToDialog)
+        add_tool('move_to_surface', 'Move To Surface...', self.openMoveToSurfaceDialog)
 
         toolbar.addSeparator()
         add_tool('reverse', 'Reverse Curve(s)', self.treeView.reverseCurve)
@@ -3419,18 +3422,38 @@ class CurveEditor(QtWidgets.QMainWindow):
             return
 
         if self.set_normal_to_dialog is None:
-            self.set_normal_to_dialog = SetNormalToDialog(self)
-            self.set_normal_to_dialog.finished.connect(lambda result: self.selection_thread.setPickMode(False))
-            self.selection_thread.surface_picked.connect(self.set_normal_to_dialog.surfacePicked)
+            self.set_normal_to_dialog = self._createSurfaceDialog(SetNormalToDialog)
+        self._showSurfaceDialog(self.set_normal_to_dialog)
 
+    def openMoveToSurfaceDialog(self):
+        """Open the "Move To Surface..." dialog: the user clicks a surface in RoboDK, then the selected points are moved onto it."""
+        if not self.model.object_item():
+            robodialogs.ShowMessage('Select an object with curves or points in RoboDK first.', 'Move To Surface...')
+            return
+
+        if self.move_to_surface_dialog is None:
+            self.move_to_surface_dialog = self._createSurfaceDialog(MoveToSurfaceDialog)
+        self._showSurfaceDialog(self.move_to_surface_dialog)
+
+    def _surfaceDialogs(self):
+        return [d for d in (self.set_normal_to_dialog, self.move_to_surface_dialog) if d is not None]
+
+    def _createSurfaceDialog(self, dialog_class):
+        """Create a dialog that picks a surface in RoboDK. The pick mode stays on while any of these dialogs is open."""
+        dialog = dialog_class(self)
+        dialog.finished.connect(lambda result: self.selection_thread.setPickMode(any(d.isVisible() for d in self._surfaceDialogs())))
+        self.selection_thread.surface_picked.connect(dialog.surfacePicked)
+        return dialog
+
+    def _showSurfaceDialog(self, dialog):
         self.selection_thread.setPickMode(True)
-        self.set_normal_to_dialog.show()
-        self.set_normal_to_dialog.raise_()
-        self.set_normal_to_dialog.activateWindow()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def closeEvent(self, event):  # override
-        if self.set_normal_to_dialog is not None:
-            self.set_normal_to_dialog.close()
+        for dialog in self._surfaceDialogs():
+            dialog.close()
         self.selection_thread.requestInterruption()
         self.selection_thread.wait(500)
 
@@ -3740,6 +3763,144 @@ class SetNormalToDialog(QtWidgets.QDialog):
             model.editPointData(index, [x, y, z, float(normal[0]), float(normal[1]), float(normal[2])])  # Keep XYZ, set new IJK
         model.blockSignals(False)
         model.on_data_changed()
+
+
+class MoveToSurfaceDialog(SetNormalToDialog):
+    """
+    "Move To Surface..." dialog.
+    The user clicks a surface (face) of any object in RoboDK, then the selected points (or all the visible ones) are moved onto it:
+    1. Rigid move: the centroid of the points goes to the middle of the surface, and their average normal is aligned with the surface normal.
+    2. Projection: each point is then moved to the closest point of the surface and takes the normal of the surface there.
+    Points that fall outside the surface after the rigid move are projected on its border.
+    """
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.setWindowTitle('Move To Surface...')
+
+    def apply(self):
+        if self.triangles is None or not self.surface_item.Valid(True):
+            self.clearSurface()
+            return
+
+        model = self.editor.model
+        curve_item = model.object_item()
+        if not curve_item:
+            robodialogs.ShowMessage('Select an object with curves or points in RoboDK first.', 'Move To Surface...')
+            return
+
+        selected_curve_points, selected_points = self.editor.treeView.selectedPointsOrAll()
+        indexes = selected_curve_points + selected_points
+        if not indexes:
+            return
+
+        # Work in the surface object coordinates (see SetNormalToDialog.apply)
+        if self.surface_item == curve_item:
+            pose_curve2surface = robomath.eye(4)
+        else:
+            pose_curve2surface = geometry_pose_abs(self.surface_item).inv() * geometry_pose_abs(curve_item)
+        rot_curve2surface = np.array(pose_curve2surface.Rot33().rows, dtype=float)
+        pose_surface2curve = pose_curve2surface.inv()
+        rot_surface2curve = np.array(pose_surface2curve.Rot33().rows, dtype=float)
+
+        points = [[float(v) for v in model.getPointData(index)] for index in indexes]
+        xyz = np.array([(pose_curve2surface * p[:3]) for p in points], dtype=float)
+        ijk = np.array([p[3:6] for p in points], dtype=float) @ rot_curve2surface.T
+
+        # Target: middle of the surface, with the surface normal
+        center, surface_normal = surface_center(self.triangles, self.triangle_normals)
+        if self.flip_check.isChecked():
+            surface_normal = -surface_normal
+
+        # 1. Rigid move: points centroid -> surface center, points normal -> surface normal
+        centroid = np.unique(np.round(xyz, 6), axis=0).mean(axis=0)  # Unique points: the closing point of a closed curve would shift the centroid
+        rotation =rotation_between(points_normal(xyz, ijk, surface_normal), surface_normal)
+        xyz = (xyz - centroid) @ rotation.T + center
+
+        # 2. Projection on the surface, with the local surface normals
+        xyz, triangle_index = closest_surface_points(xyz, self.triangles)
+        new_normals = self.triangle_normals[triangle_index]
+        if self.flip_check.isChecked():
+            new_normals = -new_normals
+
+        # Back to the curve object coordinates
+        new_normals = new_normals @ rot_surface2curve.T
+
+        model.blockSignals(True)
+        for index, p, n in zip(indexes, xyz, new_normals):
+            x, y, z = pose_surface2curve * [float(p[0]), float(p[1]), float(p[2])]
+            model.editPointData(index, [x, y, z, float(n[0]), float(n[1]), float(n[2])])
+        model.blockSignals(False)
+        model.on_data_changed()
+
+
+def surface_center(triangles, normals):
+    """
+    Middle of a surface: area-weighted centroid of its triangles, moved to the closest point of the surface
+    (the centroid of a curved or ring-shaped surface can be outside of it).
+
+    :return: (center 3, unit normal 3 of the surface at the center)
+    """
+    areas = 0.5 * np.linalg.norm(np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]), axis=1)
+    centroid = (triangles.mean(axis=1) * areas[:, None]).sum(axis=0) / areas.sum()
+    center, index = closest_surface_points(centroid[None, :], triangles)
+    return center[0], normals[index[0]]
+
+
+def points_normal(xyz, ijk, reference):
+    """
+    Overall normal of a set of points: their average normal, or the normal of their best-fit plane when they have no usable normals.
+    The plane normal is oriented towards the reference direction (smallest rotation).
+    """
+    lengths = np.linalg.norm(ijk, axis=1)
+    valid = lengths > 1e-9
+    if np.any(valid):
+        average = (ijk[valid] / lengths[valid, None]).sum(axis=0)
+        if np.linalg.norm(average) > 1e-9:
+            return average / np.linalg.norm(average)
+
+    if len(xyz) >= 3:
+        _, s, vt = np.linalg.svd(xyz - xyz.mean(axis=0))
+        if s[1] > 1e-9:  # Not all aligned
+            normal = vt[2]
+            return normal if normal @ reference >= 0 else -normal
+
+    return reference  # Single point or straight line: no rotation
+
+
+def rotation_between(a, b):
+    """Smallest rotation (3x3) that turns the unit vector a into the unit vector b (Rodrigues)."""
+    a = a / np.linalg.norm(a)
+    b = b / np.linalg.norm(b)
+    v = np.cross(a, b)
+    c = float(a @ b)
+    if c < -1 + 1e-9:
+        # Opposite vectors: 180 deg around any axis perpendicular to a
+        axis = np.cross(a, [1, 0, 0]) if abs(a[0]) < 0.9 else np.cross(a, [0, 1, 0])
+        axis /= np.linalg.norm(axis)
+        return 2 * np.outer(axis, axis) - np.eye(3)
+    vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + vx + vx @ vx / (1 + c)
+
+
+def closest_surface_points(xyz, triangles):
+    """
+    For each point, the closest point of the surface and the index of the triangle that holds it.
+
+    :param xyz: Mx3 points
+    :param triangles: Nx3x3 triangles
+    :return: (Mx3 points, M triangle indexes)
+    """
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    ab, ac, bc = b - a, c - a, c - b
+    result = np.zeros((len(xyz), 3))
+    index = np.zeros(len(xyz), dtype=int)
+    for i, p in enumerate(xyz):
+        closest = closest_points_on_triangles(p, a, b, c, ab, ac, bc)
+        distances = np.einsum('ij,ij->i', closest - p, closest - p)
+        index[i] = np.argmin(distances)
+        result[i] = closest[index[i]]
+    return result, index
 
 
 def geometry_pose_abs(item):
