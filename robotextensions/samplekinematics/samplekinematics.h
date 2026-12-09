@@ -43,13 +43,17 @@
 
 // Define real_T if not already defined by your environment
 typedef double real_T;
+
+// Opaque, read-only table with the robot parameters that RoboDK passes to every function (see README.md for its layout).
+// RoboDK provides the robot name, number of axes, joint senses, joint limits and base/tool adaptors.
+// The DH table is not provided for the robots of the RoboDK library: carry your own model and select it by robot name.
 typedef void robot_T;
 
 extern "C" {
 
 /*!
  * \brief SolveFK
- * Calculate the forward kinematics solution: provided a set of joints in mm/deg calculates the pose of the end effector with repect to the robot base (Matrix4x4/pose[16])
+ * Calculate the forward kinematics solution: provided a set of joints in mm/deg calculates the pose of the end effector with respect to the robot base (Matrix4x4/pose[16])
  * \param joints
  * robot joints in mm or deg
  * \param pose
@@ -106,7 +110,7 @@ MYLIB_EXPORT int SolveIK(const real_T pose[16], real_T *joints, real_T *joints_a
  * robot configuration flags (0 or 1). For example, for Front, Upper arm and Flip (J5<0) we should return [0,0,1]
  * \param ptr_robot
  * pointer to the robot parameters, if any.
- * \return
+ * \return returns 1 to use the provided configuration flags, return -1 to let RoboDK calculate the default configuration flags
  */
 MYLIB_EXPORT int Joints2Config(const real_T *joints, real_T config[3], const robot_T *ptr_robot);
 

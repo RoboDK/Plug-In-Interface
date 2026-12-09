@@ -85,9 +85,12 @@
 * The custom kinematics feature is available since RoboDK v6 and it is available on Windows, Mac and Linux. It is not a requirement to use Qt Creator and Qt libraries to create custom kinematics.
 *
 * The custom robot kinematics interface allows you to implement the following functions:
-* - SolveFK: Calculate the forward kinematics solution. This function calculates the pose of the end effector with repect to the robot base given a set of robot joints in mm or deg.
+* - SolveFK: Calculate the forward kinematics solution. This function calculates the pose of the end effector with respect to the robot base given a set of robot joints in mm or deg.
 * - SolveFK_CAD: Calculate the forward kinematics solution including the poses for all joints. This function is similar to SolveFK but it is used to display the 3D model in the 3D view.
 * - SolveIK: Calculate the inverse kinematics solution: calculates the robot joints given the pose of the robot flange with respect to the robot base.
+* - Joints2Config: Calculate the robot configuration flags (rear/front, lower/upper arm, flip/non-flip) for a set of robot joints (RoboDK 6.0.6 and later).
+*
+* Each function receives an opaque table with the parameters of the robot (ptr_robot): the robot name, the number of axes, the joint senses, the joint limits and the base and tool adaptors. The DH table is not provided for the robots of the RoboDK library, so a library that needs the kinematic model of such a robot must carry its own model and select it by robot name.
 *
 * The robot kinematics interface is different from the Plug-in Interface and you can use one without using the other one.
 *
