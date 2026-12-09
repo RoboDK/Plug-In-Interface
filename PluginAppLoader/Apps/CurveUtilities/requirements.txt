@@ -1,3 +1,4 @@
+PySide6-Essentials==6.12.*
 numpy
 scipy
 ezdxf>=1.4.1
