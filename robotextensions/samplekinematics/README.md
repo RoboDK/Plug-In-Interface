@@ -75,6 +75,16 @@ To trace every call on the standard output, build with `DEFINES += SAMPLEKINEMAT
 3. Under **Robot Kinematics**, click **Options**.
 4. Click **Select Library** and choose your compiled library.
 
+Or from the API (RoboDK 6.2.5 and later), with the file name without its extension — the library must already be in the `robotextensions` folder when RoboDK starts:
+
+```python
+robot.setParam("KinematicsLibrary", "samplekinematics")   # "OK", or "Library not found"
+robot.setParam("KinematicsLibrary", "")                   # returns the linked library, or "Default"
+robot.setParam("KinematicsLibrary", "Default")            # back to RoboDK's own kinematics
+```
+
+The link is saved with the station or the `.robot` file.
+
 More information: [RoboDK Plug-In documentation — Link Custom Kinematics](https://robodk.com/doc/en/PlugIns/index.html#LinkKinematics).
 
 ## Real-world example: FANUC CRX kinematics
