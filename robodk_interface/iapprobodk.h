@@ -95,6 +95,8 @@
 * The robot kinematics interface is different from the Plug-in Interface and you can use one without using the other one.
 *
 * Follow these steps to load your custom robot kinematics library: Double click on your robot, select Parameters, click on Options under Robot Kinematics, click on Select Library.
+*
+* Since RoboDK 6.2.5 you can also link the library from the API with the robot parameter KinematicsLibrary, using the file name without extension: robot.setParam("KinematicsLibrary", "kassow") returns "OK" (or "Library not found" if the file is not in the robotextensions folder, which is read when RoboDK starts). Pass an empty string to retrieve the name of the linked library and "Default" to return to the default kinematics of RoboDK. The link is saved with the station or the robot file.
 * 
 * You can find an example to create your custom kinematics in the following link: https://github.com/RoboDK/Plug-In-Interface/tree/master/robotextensions/samplekinematics.
 * 
