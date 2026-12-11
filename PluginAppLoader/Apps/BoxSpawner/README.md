@@ -1,43 +1,28 @@
 # Box Spawner
 
-The Box Spawner Add-in for RoboDK allows you to programmatically add box objects to your RoboDK station.
+The Box Spawner Add-in for RoboDK adds boxes to your station with one click or from a running robot program.
 
-It automates the creation, scaling, placement, and conveyor attachment of box components, making it ideal for simulating pick-and-place, palletizing, or conveyor-fed applications.
+It removes the manual work of creating, sizing and placing parts, so you can simulate conveyor-fed pick-and-place, palletizing and material handling cells with a steady flow of realistic, slightly varied boxes.
+
+![Boxes spawned on a conveyor with the Box Spawner Add-in](./docs/box-spawner.png)
+
+Find it in **Utilities - Box Spawner**, or use the **Spawn** and **Edit Spawner(s)** buttons in the toolbar.
 
 ## Features
 
-- **Editor Interface:** Configure dimensions, frames, conveyor attachments, and randomization noise.
-- **Automated Box Generation:** Generate 3D boxes dynamically with custom dimensions and automatic labeling.
-- **Custom Spawn Locations:** Spawn items directly relative to any RoboDK item (reference frame or station base).
-- **Conveyor Relocation:** Automatically detect and attach spawned boxes to the closest moving conveyor mechanism or a specific frame.
-- **Randomization Control:** Add position offsets, rotational noise, and scale variations to simulate real-world variability.
-- **Multi-Spawner Profiles:** Configure and maintain multiple spawner profiles using Spawner IDs.
-- **Programmatic Execution:** Trigger spawning manually via the toolbar or programmatically within RoboDK programs.
+- **One-click boxes:** Spawn a box of the size you need, in millimeters or inches, named after its dimensions.
+- **Spawn anywhere:** Create boxes at any reference frame of your station, such as the start of a conveyor.
+- **Conveyor attachment:** Attach each new box to the closest conveyor, or to a frame you choose, so it moves with the belt.
+- **Realistic variation:** Randomize the position, orientation and size of each box to test your cell with imperfect parts.
+- **Multiple spawners:** Keep separate settings for different box types or spawn points, each with its own Spawner ID.
+- **Spawn from programs:** Add a script to your station and spawn boxes while a robot program runs.
 
 ## Usage
 
-### Spawner
+Open **Edit Spawner(s)**, enter a Spawner ID, and set the box size, spawn location, conveyor attachment and randomization. The **Spawn** button uses Spawner ID 0.
 
-Click the **Spawn** icon in the toolbar to spawn a box instantly using the active profile (defaults to Spawner ID #0).
+![Box Spawner settings](./docs/settings.png)
 
-You can also navigate to **Utilities - Box Spawner - Spawn** to generate a box.
+To spawn boxes during a simulation, select **Utilities - Box Spawner - Add Script** and call it from a program: `Call SpawnBox(1)` spawns a box with the settings of Spawner ID 1.
 
-![Utilities](./docs/utilities.png)
-
-### Editor
-
-Use the Editor to set the spawner settings.
-
-- Units: In millimeters or inches.
-- Box Size: L/W/H (or X/Y/Z) in the above units.
-- Spawn Location: RoboDK item (frame or station) where the box will be spawned.
-- Conveyor Relocation: Automatically transfer the box to the closest conveyor.
-- Randomization: Randomize the position, orientation, and scale of the box.
-
-![Interface](./docs/interface.png)
-
-### Add Python Script
-
-Add a Python script in your station (by going to Utilities - Box Spawner - Add Script) that will spawn a box when called. Useful for spawning boxes when a RoboDK program is running.
-
-For example, the program call `Call SpawnBox(1)` will use the Spawner ID #1 and spawn the box according to **Box Spawner Settings (1)**.
+**Note:** To attach boxes to the closest conveyor, the conveyor must be within the **Maximum conveyor distance** of the spawn location (500 mm by default). Increase it if your spawn frame is further away.
