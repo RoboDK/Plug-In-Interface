@@ -34,5 +34,14 @@
     <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/_cutools.py</asset>
     <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/docs/icon.png</asset>
     <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/docs/interface.png</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/copy.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/delete.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/duplicates.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/merge.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/move_down.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/move_up.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/paste.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/reverse.svg</asset>
+    <asset cpu="any" system="any" target="$(SourcePath)">/CurveUtilities/icons/set_normal_to.svg</asset>
   </assets>
 </packageManifest>
