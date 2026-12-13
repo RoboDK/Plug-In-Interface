@@ -14,13 +14,24 @@
 
 from robodk import robolink, robomath, robodialogs, roboapps
 
-robolink.import_install("cv2", "opencv-python")
+robolink.import_install("PIL", "pillow")
 robolink.import_install("numpy")
-import cv2 as cv
+from PIL import Image
 import numpy as np
 import datetime
+import io
 
 import Settings
+
+
+def decode(bytes_img):
+    """
+    Decode an encoded image (PNG bytes from RoboDK) into an RGB or RGBA numpy array.
+    """
+    with Image.open(io.BytesIO(bytes_img)) as im:
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        return np.array(im)
 
 
 def remove_background(img_black, img_white):
@@ -31,7 +42,8 @@ def remove_background(img_black, img_white):
 
     # Assume two RGB or RGBA images
     if img_transp.shape[2] < 4:
-        img_transp = cv.cvtColor(img_transp, cv.COLOR_RGB2RGBA)
+        alpha = np.full(img_transp.shape[:2] + (1,), 255, dtype=img_transp.dtype)
+        img_transp = np.concatenate((img_transp, alpha), axis=2)
 
     img_transp[:, :, 3] = 255 * (img_white[:, :, :3] - img_black[:, :, :3] != 255).any(axis=2)
 
@@ -42,10 +54,8 @@ def move(img, top: int = 0, bottom: int = 0, left: int = 0, right: int = 0):
     """
     Move the image within the image, effectively adding transparent/white padding.
     """
-    padding = [0, 0, 0]
-    if len(img.shape) >= 3 and img.shape[2] >= 4:
-        padding = padding + [0]
-    return cv.copyMakeBorder(img, top, bottom, left, right, cv.BORDER_CONSTANT, None, padding)
+    pad = ((top, bottom), (left, right)) + ((0, 0),) * (img.ndim - 2)
+    return np.pad(img, pad, mode="constant", constant_values=0)
 
 
 def bounding_box(img, invert=False, keep_ratio=False):
@@ -58,23 +68,20 @@ def bounding_box(img, invert=False, keep_ratio=False):
 
     if len(img_bw.shape) != 2:
         if img_bw.shape[2] == 3:
-            img_bw = cv.cvtColor(img_bw, cv.COLOR_RGB2GRAY)
+            img_bw = (0.299 * img_bw[:, :, 0] + 0.587 * img_bw[:, :, 1] + 0.114 * img_bw[:, :, 2]).astype(np.uint8)
         else:
             img_bw = np.asarray(img_bw)[:, :, 3]  # Use the Alpha channel as a mask
 
     if invert:
         img_bw = (255 - img_bw)
 
-    contours, _ = cv.findContours(img_bw, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-    if not contours:
+    rows = np.flatnonzero(img_bw.any(axis=1))
+    cols = np.flatnonzero(img_bw.any(axis=0))
+    if rows.size == 0 or cols.size == 0:
         return img
 
-    min_y, min_x = img.shape[:2]
-    max_y = max_x = 0
-    for contour in contours:
-        x, y, width, height = cv.boundingRect(contour)
-        min_x, max_x = min(x, min_x), max(x + width, max_x)
-        min_y, max_y = min(y, min_y), max(y + height, max_y)
+    min_y, max_y = int(rows[0]), int(rows[-1]) + 1
+    min_x, max_x = int(cols[0]), int(cols[-1]) + 1
 
     # Keep one pixel around the perimeter of the image (for padding)
     height, width = img.shape[:2]
@@ -117,7 +124,9 @@ def resize(img, height: int = -1, width: int = -1):
     """
     if (height, width) == img.shape[0:2] or height < 0 or width < 0:
         return img
-    return cv.resize(img, (width, height), interpolation=cv.INTER_AREA)  # cv.INTER_CUBIC cv.INTER_LANCZOS4 cv.INTER_NEAREST_EXACT are too sharp
+    # Area averaging when shrinking (anti-aliased), bilinear when enlarging. Sharper filters (Lanczos, bicubic) ring on rendered edges.
+    resampling = Image.Resampling.BOX if (width < img.shape[1] or height < img.shape[0]) else Image.Resampling.BILINEAR
+    return np.array(Image.fromarray(img).resize((width, height), resample=resampling))
 
 
 def Snapshot(RDK=None, S=None):
@@ -153,17 +162,13 @@ def Snapshot(RDK=None, S=None):
         # Get a black background image
         cam_item_black = RDK.Cam2D_Add(ref_cam, cam_params + " BG_COLOR=black")
         cam_item_black.setName('Snapshot Camera (Black)')
-        bytes_img = RDK.Cam2D_Snapshot('', cam_item_black)
-        nparr = np.frombuffer(bytes_img, np.uint8)
-        black = cv.imdecode(nparr, cv.IMREAD_UNCHANGED)
+        black = decode(RDK.Cam2D_Snapshot('', cam_item_black))
         cam_item_black.Delete()
 
         # Get a white background image
         cam_item_white = RDK.Cam2D_Add(ref_cam, cam_params + " BG_COLOR=white")
         cam_item_white.setName('Snapshot Camera (White)')
-        bytes_img = RDK.Cam2D_Snapshot('', cam_item_white)
-        nparr = np.frombuffer(bytes_img, np.uint8)
-        white = cv.imdecode(nparr, cv.IMREAD_UNCHANGED)
+        white = decode(RDK.Cam2D_Snapshot('', cam_item_white))
         cam_item_white.Delete()
 
         # Filter out the background
@@ -177,9 +182,7 @@ def Snapshot(RDK=None, S=None):
         # Get a default image
         cam_item_default = RDK.Cam2D_Add(ref_cam, cam_params)
         cam_item_default.setName('Snapshot Camera (Default)')
-        bytes_img = RDK.Cam2D_Snapshot('', cam_item_default)
-        nparr = np.frombuffer(bytes_img, np.uint8)
-        img = cv.imdecode(nparr, cv.IMREAD_UNCHANGED)
+        img = decode(RDK.Cam2D_Snapshot('', cam_item_default))
         cam_item_default.Delete()
 
     # Remove temporary items
@@ -197,8 +200,10 @@ def Snapshot(RDK=None, S=None):
     if not file_path:
         return
 
-    if not cv.imwrite(file_path, img, [cv.IMWRITE_PNG_COMPRESSION, int(S.SNAPSHOT_COMPRESSION[1][S.SNAPSHOT_COMPRESSION[0]])]):
-        RDK.ShowMessage("Snapshot save failed: " + file_path, False)
+    try:
+        Image.fromarray(img).save(file_path, format="PNG", compress_level=int(S.SNAPSHOT_COMPRESSION[1][S.SNAPSHOT_COMPRESSION[0]]))
+    except (OSError, ValueError) as e:
+        RDK.ShowMessage("Snapshot save failed: " + file_path + "\n" + str(e), False)
         return
 
     RDK.ShowMessage("Snapshot saved: " + file_path, False)

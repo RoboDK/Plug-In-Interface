@@ -31,7 +31,8 @@ PYTHON_VERSION = {}
 #PYTHON_VERSION['34'] = 'C:/Python34/python.exe'
 #PYTHON_VERSION['35'] = 'C:/Python353/python.exe'
 PYTHON_VERSION['37'] = 'C:/RoboDK/Python37/python.exe'
-PYTHON_VERSION['310'] = 'C:/RoboDK/Python-Embedded/python.exe'
+PYTHON_VERSION['310'] = 'C:/RoboDK/Python-Embedded/python.exe'  # RoboDK v6
+PYTHON_VERSION['314'] = 'C:/RoboDK/Python-Embedded/python.exe'  # RoboDK v7 (same path, different RoboDK install)
 
 # Module loader template
 LIBRARY_LOADER = """# Load Python library from your App folder and run the custom action
@@ -62,7 +63,7 @@ if __name__== "__main__":
 def handle_remove_readonly(func, path, exc):
     # https://stackoverflow.com/questions/1213706/what-user-do-python-scripts-run-as-in-windows
     import stat, errno
-    excvalue = exc[1]
+    excvalue = exc[1] if isinstance(exc, tuple) else exc  # onerror passes exc_info (Python < 3.12), onexc passes the exception
     if func in (os.rmdir, os.remove, os.unlink) and excvalue.errno == errno.EACCES:
         os.chmod(path, stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO)  # 0777
         func(path)
@@ -70,9 +71,13 @@ def handle_remove_readonly(func, path, exc):
         raise
 
 
+# shutil.rmtree: 'onerror' was removed in Python 3.14, 'onexc' exists since 3.12
+RMTREE_HANDLER = {'onexc': handle_remove_readonly} if sys.version_info >= (3, 12) else {'onerror': handle_remove_readonly}
+
+
 def copy_and_overwrite(from_path, to_path, ignore_patterns=[]):
     if os.path.exists(to_path):
-        shutil.rmtree(to_path, ignore_errors=False, onerror=handle_remove_readonly)
+        shutil.rmtree(to_path, ignore_errors=False, **RMTREE_HANDLER)
     shutil.copytree(from_path, to_path, ignore=shutil.ignore_patterns(*ignore_patterns))
 
 
@@ -122,7 +127,7 @@ if CompileVersion is None:
 
     # Reset final compile to folder
     if os.path.exists(path_compile_to):
-        shutil.rmtree(path_compile_to, ignore_errors=False, onerror=handle_remove_readonly)
+        shutil.rmtree(path_compile_to, ignore_errors=False, **RMTREE_HANDLER)
 
     copy_and_overwrite(path_compile_from, path_compile_to, COPY_IGNORE)
 
@@ -158,11 +163,11 @@ if CompileVersion is None:
 
     # Delete temp compile folder in RoboDK/Apps (if we created one)
     if del_path_compile_from and os.path.exists(path_compile_from):
-        shutil.rmtree(path_compile_from, ignore_errors=False, onerror=handle_remove_readonly)
+        shutil.rmtree(path_compile_from, ignore_errors=False, **RMTREE_HANDLER)
 
     # Delete temp compile folder
     if os.path.exists(path_compile_to):
-        shutil.rmtree(path_compile_to, ignore_errors=False, onerror=handle_remove_readonly)
+        shutil.rmtree(path_compile_to, ignore_errors=False, **RMTREE_HANDLER)
 
     print("DONE!!")
     quit(0)
@@ -199,7 +204,7 @@ for root, dirnames, filenames in os.walk(path_compile_to_version):
         #    print("Skipping compilation of: " + filename)
         #    continue
 
-        fmove_to = os.path.dirname(fmove_from) + '/../' + os.path.basename(fmove_from).replace('cpython-34.', '').replace('cpython-35.', '').replace('cpython-36.', '').replace('cpython-37.', '').replace('cpython-38.', '').replace('cpython-39.', '').replace('cpython-310.', '').replace('cpython-311.', '')
+        fmove_to = os.path.dirname(fmove_from) + '/../' + os.path.basename(fmove_from).replace('cpython-34.', '').replace('cpython-35.', '').replace('cpython-36.', '').replace('cpython-37.', '').replace('cpython-38.', '').replace('cpython-39.', '').replace('cpython-310.', '').replace('cpython-311.', '').replace('cpython-312.', '').replace('cpython-313.', '').replace('cpython-314.', '')
 
         # Autodesk needs the main file as a PY file
         #if root.lower().replace("/","").replace("\\","").endswith("robodk__pycache__") and os.path.basename(fmove_to.lower()) == "robodk.pyc":

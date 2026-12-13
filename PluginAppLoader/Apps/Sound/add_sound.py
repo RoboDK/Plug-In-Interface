@@ -4,8 +4,8 @@ import zlib
 from pathlib import Path
 from robodk import robolink, robomath, roboapps
 
-robolink.import_install("PySide2")
-from PySide2 import QtCore, QtGui, QtWidgets
+robolink.import_install("PySide6", "PySide6-Essentials==6.12.*")
+from PySide6 import QtCore, QtWidgets
 
 
 class SoundApplication:
@@ -241,7 +241,7 @@ class SoundApplication:
 
     def run(self):
         self.window.show()
-        self.app.exec_()
+        self.app.exec()
 
 
 def runmain():

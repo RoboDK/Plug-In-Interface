@@ -8,6 +8,9 @@
 # opencv-python
 # pyserial
 #
+# For a Qt user interface, use PySide6-Essentials (PySide2 is not available on Python 3.11 and later):
+# PySide6-Essentials==6.12.*
+#
 # You can also use version specifiers (https://peps.python.org/pep-0440/#version-specifiers):
 # numpy>=1.23
 # pandas~=1.4
